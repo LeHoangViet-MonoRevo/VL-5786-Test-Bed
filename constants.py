@@ -43,6 +43,7 @@ class Constants:
 
     ELASTICSEARCH_PRODUCT_INFORMATION: str = "raijin_product_information"
     ELASTICSEARCH_PREFIX: str = "raijin_search_indexer"
+    ELASTICSEARCH_PREFIX_TEST_BED: str = "raijin_search_indexer_test_bed"
 
     ZONE_METADATA_PHYSICAL_OBJECT = "physical_id_metadata"
     ZONE_ENCODED_DATA_PHYSICAL_OBJECT = "encoded_data_physical_object"
