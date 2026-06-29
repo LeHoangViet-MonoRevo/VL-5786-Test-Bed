@@ -6,6 +6,7 @@ import numpy as np
 from constants import constants
 from elasticsearch_constants import es_constant
 from interaction import ElasticsearchBase
+from search_updater_constants import search_updater_constants
 
 
 class RocchioFeedbackBase:
@@ -312,6 +313,7 @@ class RocchioFeedbackBase:
                     }
                 },
             },
+            routing=search_updater_constants.create_routing(company_id),
         )
 
         # ES 9 excludes dense_vector from _source; merge `fields` back in.
@@ -368,6 +370,7 @@ class RocchioFeedbackBase:
             ],
             selected_cols=["product_id"],
             score_threshold=self.similarity_threshold,
+            routing=search_updater_constants.create_routing(org_id),
         )
 
         hits = (similar_resp or {}).get("hits", {}).get("hits", [])
@@ -391,7 +394,7 @@ class RocchioFeedbackBase:
             "physical_ids": physical_ids,
             embedding_field: vector,
         }
-        print(f"Creating new cluster with vector: {vector}")
+
         create_resp = self.elasticsearch_db.client.index(
             index=constants.SIMILARITY_CLUSTERS,
             document=doc_body,

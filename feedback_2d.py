@@ -13,6 +13,7 @@ from constants import constants
 from elasticsearch_constants import es_constant
 from feedback_base import RocchioFeedbackBase
 from model_loader_utils import base64_to_image
+from search_updater_constants import search_updater_constants
 
 
 class RocchioFeedback2D(RocchioFeedbackBase):
@@ -125,7 +126,7 @@ class RocchioFeedback2D(RocchioFeedbackBase):
                 feedback_list,
                 embedding_index,
                 embedding_vector_field="embedding_vector_v2",
-                routing_key=f"v2___{str(org_id)}",
+                routing_key=search_updater_constants.create_routing(org_id),
             )
 
             updated, pos_mean, neg_mean = self.rocchio_update(
@@ -955,7 +956,7 @@ class RocchioFeedback2D(RocchioFeedbackBase):
                 feedback_list=pos_feedback_list,
                 embedding_index=constants.ELASTICSEARCH_PREFIX,
                 embedding_vector_field="embedding_vector_v2",
-                routing_key=f"v2___{str(org_id)}",
+                routing_key=search_updater_constants.create_routing(org_id),
             )
 
         # Step 4: Add previous centroid as ONE vector

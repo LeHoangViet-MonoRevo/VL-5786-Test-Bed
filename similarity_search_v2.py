@@ -264,7 +264,9 @@ class SimilaritySearchService:
 
         return (
             final_result[["physical_id", "score", "parent", "reaction"]],
-            final_result[["physical_id", "score", "parent", "version", "reaction"]],
+            final_result[
+                ["physical_id", "score", "parent", "version", "reaction"]
+            ],
         )
 
     def _match_ocr_results(
@@ -410,19 +412,15 @@ class SimilaritySearchService:
         indice_name = constants.ELASTICSEARCH_PREFIX
 
         try:
-            # raise Exception("simulated ES failure")
-            batch_results = elasticsearch_db.search_vectors_batch(
+            batch_results = elasticsearch_db.search_vectors_batch_hnsw(
                 indice_name=indice_name,
                 organization_id=company_id,
                 version="v2",
                 list_query_vector=list_query_vector,
                 selected_cols=selected_cols,
-                terminate_after=15_000,
             )
         except Exception:
-            logger.error(
-                f"ES _msearch timed out or failed — returning empty results:\n{traceback.format_exc()}"
-            )
+            logger.error(f"ES _msearch timed out or failed — returning empty results:\n{traceback.format_exc()}")
             return pd.DataFrame()
 
         all_hits = list(
@@ -849,6 +847,7 @@ class SimilaritySearchService:
                     errors=ErrorCodeAISystem.RAI_SYS_004.name,
                 )
 
+similarity_search_service = SimilaritySearchService()
 
 class DummyOCRResult:
     def __init__(
@@ -890,4 +889,4 @@ if __name__ == "__main__":
     t1 = time.perf_counter()
     print(f"Time taken: {t1 - t0:.4f} seconds")
     # print(f"res: {res}")
-    res.to_csv("similarity_search_new.csv", index=False)
+    res.to_csv("similarity_search_hnsw.csv", index=False)

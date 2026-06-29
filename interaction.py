@@ -63,7 +63,11 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                                 "bool": {
                                     "filter": [
                                         {"term": {"version": str(version)}},
-                                        {"term": {"organization_id": str(organization_id)}},
+                                        {
+                                            "term": {
+                                                "organization_id": str(organization_id)
+                                            }
+                                        },
                                     ]
                                 }
                             },
@@ -74,12 +78,12 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                         }
                     },
                 },
-                routing=search_updater_constants.create_routing(version, organization_id),
+                routing=search_updater_constants.create_routing(organization_id),
             )
 
             return results
         except Exception as e:
-            logger.error(f"Failed to search data from indice {indice_name}. " f"Reason {e}")
+            logger.error(f"Failed to search data from indice {indice_name}. Reason {e}")
 
     def search_vectors_batch(
         self,
@@ -92,11 +96,12 @@ class ElasticsearchBase(VectorDataBaseInteraction):
         terminate_after: int | None = None,
     ):
         field_embedding_vector_name = f"embedding_vector_{version}"
+        routing = search_updater_constants.create_routing(organization_id)
 
         body = []
 
         for query_vector in list_query_vector:
-            header = {"index": indice_name}
+            header = {"index": indice_name, "routing": routing}
 
             query = {
                 "size": number_retrieval_vector,
@@ -117,7 +122,67 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                         },
                     }
                 },
-                **({"terminate_after": terminate_after} if terminate_after is not None else {}),
+                **(
+                    {"terminate_after": terminate_after}
+                    if terminate_after is not None
+                    else {}
+                ),
+            }
+
+            body.append(header)
+            body.append(query)
+
+        results = self.client.msearch(
+            body=body,
+            filter_path=["responses.hits.hits._source", "responses.hits.hits._score"],
+        )
+        return results
+
+    def search_vectors_batch_hnsw(
+        self,
+        indice_name,
+        organization_id,
+        version,
+        list_query_vector,
+        number_retrieval_vector=100,
+        selected_cols=["product_id", "original_image"],
+        num_candidates: int | None = None,
+    ):
+        """
+        Same as ``search_vectors_batch`` but uses the approximate HNSW kNN
+        search instead of a brute-force ``script_score`` scan.
+
+        The ``embedding_vector_{version}`` fields are mapped as indexed
+        ``dense_vector`` with ``dot_product`` similarity, so Elasticsearch
+        serves these queries from the prebuilt HNSW graph. ``num_candidates``
+        controls the accuracy/speed trade-off (higher = more accurate, slower);
+        it defaults to ``max(number_retrieval_vector, 100)``.
+        """
+        field_embedding_vector_name = f"embedding_vector_{version}"
+        routing = search_updater_constants.create_routing(organization_id)
+
+        if num_candidates is None:
+            num_candidates = max(number_retrieval_vector, 100)
+        num_candidates = max(num_candidates, number_retrieval_vector)
+
+        body = []
+
+        for query_vector in list_query_vector:
+            header = {"index": indice_name, "routing": routing}
+
+            query = {
+                "size": number_retrieval_vector,
+                "_source": selected_cols,
+                "knn": {
+                    "field": field_embedding_vector_name,
+                    "query_vector": query_vector,
+                    "k": number_retrieval_vector,
+                    "num_candidates": num_candidates,
+                    "filter": [
+                        {"term": {"version": str(version)}},
+                        {"term": {"organization_id": str(organization_id)}},
+                    ],
+                },
             }
 
             body.append(header)
@@ -139,6 +204,7 @@ class ElasticsearchBase(VectorDataBaseInteraction):
         selected_cols=["product_id", "original_image"],
         vector_method: str = "l2",  # "cosine", "dot", "l2"
         score_threshold: float | None = None,
+        routing: str | None = None,
     ):
         try:
             if filters is None:
@@ -146,11 +212,15 @@ class ElasticsearchBase(VectorDataBaseInteraction):
 
             # Map method to Elasticsearch script
             if vector_method == "cosine":
-                script_source = f"cosineSimilarity(params.query_vector, '{search_field}') + 1.0"
+                script_source = (
+                    f"cosineSimilarity(params.query_vector, '{search_field}') + 1.0"
+                )
             elif vector_method == "dot":
                 script_source = f"dotProduct(params.query_vector, '{search_field}')"
             elif vector_method == "l2":
-                script_source = f"1 / (1 + l2norm(params.query_vector, '{search_field}'))"
+                script_source = (
+                    f"1 / (1 + l2norm(params.query_vector, '{search_field}'))"
+                )
             else:
                 raise ValueError(f"Unknown vector_method: {vector_method}")
 
@@ -176,7 +246,9 @@ class ElasticsearchBase(VectorDataBaseInteraction):
             if score_threshold is not None:
                 query_body["min_score"] = score_threshold
 
-            results = self.client.search(index=indice_name, body=query_body)
+            results = self.client.search(
+                index=indice_name, body=query_body, routing=routing
+            )
             return self._hydrate_vector_fields(results)
 
         except Exception as e:
@@ -213,7 +285,7 @@ class ElasticsearchBase(VectorDataBaseInteraction):
             logger.info(f"Query '{indice_name}' Successfully.")
             return self._hydrate_vector_fields(response)
         except Exception as e:
-            logger.error(f"Failed to query data from indice {indice_name}. " f"Reason {e}")
+            logger.error(f"Failed to query data from indice {indice_name}. Reason {e}")
             raise
 
     def insert_vector(self, index_name, document_id):
@@ -261,7 +333,7 @@ class ElasticsearchBase(VectorDataBaseInteraction):
             self.client.indices.create(index=indice_name, body=body)
         except Exception as e:
             logger.error(
-                f"Failed to create indice {indice_name} from Elasticsearch. " f"Reason {e}"
+                f"Failed to create indice {indice_name} from Elasticsearch. Reason {e}"
             )
 
     def check_indice_existance_noncache(self, indice_name, create=False, body=None):
@@ -279,7 +351,7 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                     return True
                 return False
         except Exception as e:
-            logger.error(f"Failed to fetch data from Elasticsearch. " f"Reason {e}")
+            logger.error(f"Failed to fetch data from Elasticsearch. Reason {e}")
             return False
 
     def check_indice_existance(self, indice_name, create=False, body=None):
@@ -316,7 +388,9 @@ class ElasticsearchBase(VectorDataBaseInteraction):
             logger.error(f"Failed to fetch data from Elasticsearch. Reason {e}")
             return False
 
-    def bulk_insert_vector(self, indice_name, docs, overwrite=True, id_column=None, refresh=False):
+    def bulk_insert_vector(
+        self, indice_name, docs, overwrite=True, id_column=None, refresh=False
+    ):
         if not overwrite:
             _op_type = "create"
         else:
@@ -328,11 +402,18 @@ class ElasticsearchBase(VectorDataBaseInteraction):
             if routing:
                 action["_routing"] = routing
             if id_column and id_column in doc:
-                action["_id"] = doc[id_column]  # Only set _id if id_column is defined and exists
+                action["_id"] = doc[
+                    id_column
+                ]  # Only set _id if id_column is defined and exists
             actions.append(action)
         try:
             success, failed = bulk(
-                self.client, actions, stats_only=True, chunk_size=500, request_timeout=60, refresh=refresh
+                self.client,
+                actions,
+                stats_only=True,
+                chunk_size=500,
+                request_timeout=60,
+                refresh=refresh,
             )
             logger.info(f"✅ Indexed: {success}, ❌ Failed: {failed}")
         except BulkIndexError as e:
@@ -362,7 +443,11 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                         continue
                     must_conditions.append({"term": {key: str(value)}})
                 should_conditions.append({"bool": {"must": must_conditions}})
-            body = {"query": {"bool": {"should": should_conditions, "minimum_should_match": 1}}}
+            body = {
+                "query": {
+                    "bool": {"should": should_conditions, "minimum_should_match": 1}
+                }
+            }
             routing_param = ",".join(routing_values) if routing_values else None
             response = self.client.delete_by_query(
                 index=indice_name,
@@ -390,7 +475,11 @@ class ElasticsearchBase(VectorDataBaseInteraction):
 
         try:
             success, failed = bulk(
-                self.client, actions, stats_only=True, chunk_size=500, request_timeout=60
+                self.client,
+                actions,
+                stats_only=True,
+                chunk_size=500,
+                request_timeout=60,
             )
             logger.info(f"✅ Indexed: {success}, ❌ Failed: {failed}")
         except BulkIndexError as e:
@@ -407,7 +496,9 @@ class ElasticsearchBase(VectorDataBaseInteraction):
         Remove entries in neutralisations where physical_id == given physical_id.
         """
 
-        if not self.check_indice_existance(indice_name=constants.ROCCHIO_HISTORY_PHYSICAL_OBJECT):
+        if not self.check_indice_existance(
+            indice_name=constants.ROCCHIO_HISTORY_PHYSICAL_OBJECT
+        ):
             return
 
         query = {
@@ -416,7 +507,9 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                     {
                         "nested": {
                             "path": "neutralisations",
-                            "query": {"term": {"neutralisations.physical_id": physical_id}},
+                            "query": {
+                                "term": {"neutralisations.physical_id": physical_id}
+                            },
                         }
                     }
                 ]
@@ -488,7 +581,8 @@ class ElasticsearchBase(VectorDataBaseInteraction):
             updated = response.get("updated", 0)
             deleted = response.get("deleted", 0)
             logger.info(
-                f"✅ Removed physical_id {physical_id}: " f"updated={updated}, deleted={deleted}"
+                f"✅ Removed physical_id {physical_id}: "
+                f"updated={updated}, deleted={deleted}"
             )
             return response
 
@@ -565,7 +659,9 @@ class ElasticsearchBase(VectorDataBaseInteraction):
                     },
                     retry_on_conflict=3,  # handles concurrent writers on the same doc
                 )
-                logger.info(f"✅ Appended physical_id {physical_id} to cluster {doc_id}")
+                logger.info(
+                    f"✅ Appended physical_id {physical_id} to cluster {doc_id}"
+                )
 
             else:
                 now = datetime.utcnow().isoformat()
